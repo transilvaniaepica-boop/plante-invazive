@@ -8,6 +8,8 @@
   var APPS_SCRIPT_URL = root.getAttribute("data-backend-url") || "";
   var DEFAULT_CENTER = { lat: 45.9432, lng: 24.9668 }; // centrul Romaniei, fallback
   var MAX_PHOTO_MB = 5;
+  var MAX_PHOTO_SIDE = 1600;      // latura maxima a pozei dupa comprimare, in pixeli
+  var PHOTO_JPEG_QUALITY = 0.8;   // calitatea JPEG dupa comprimare
 
   root.innerHTML =
     '<div class="piv-header">' +
@@ -158,6 +160,34 @@
     fileInput.click();
   });
 
+  // Micsoreaza poza (max. MAX_PHOTO_SIDE pixeli pe latura mare) si o recodeaza JPEG.
+  // Daca poza comprimata iese mai mare decat originalul, pastram originalul.
+  function compressImage(dataUrl, callback) {
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h) { callback(dataUrl); return; }
+      var scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(w, h));
+      var cw = Math.max(1, Math.round(w * scale));
+      var ch = Math.max(1, Math.round(h * scale));
+      try {
+        var canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+        var out = canvas.toDataURL("image/jpeg", PHOTO_JPEG_QUALITY);
+        callback(out.length < dataUrl.length ? out : dataUrl);
+      } catch (e) {
+        callback(dataUrl);
+      }
+    };
+    img.onerror = function () { callback(dataUrl); };
+    img.src = dataUrl;
+  }
+
   fileInput.addEventListener("change", function () {
     var file = fileInput.files[0];
     if (!file) return;
@@ -165,8 +195,10 @@
     if (file.size > MAX_PHOTO_MB * 1024 * 1024) { showToast("Poza depaseste " + MAX_PHOTO_MB + "MB."); return; }
     var reader = new FileReader();
     reader.onload = function () {
-      photos[activeSlot] = { name: file.name, type: file.type, dataUrl: reader.result };
-      renderPhotoSlots();
+      compressImage(reader.result, function (dataUrl) {
+        photos[activeSlot] = { name: file.name, type: "image/jpeg", dataUrl: dataUrl };
+        renderPhotoSlots();
+      });
     };
     reader.readAsDataURL(file);
   });
