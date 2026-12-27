@@ -131,11 +131,18 @@ function loadReports() {
   photoQueue = [];
   activeLoads = 0;
 
-  var url = backendUrl + "?admin=1&password=" + encodeURIComponent(password) +
-    "&username=" + encodeURIComponent(username) +
-    "&_ts=" + Date.now();
+  // parola se trimite in corpul cererii POST, nu in linkul URL
+  var form = new URLSearchParams();
+  form.set("action", "list");
+  form.set("password", password);
+  form.set("username", username);
 
-  fetch(url, { cache: "no-store" })
+  fetch(backendUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+    cache: "no-store"
+  })
     .then(function (r) { return r.json(); })
     .then(function (res) {
       if (!res.ok) {
@@ -227,10 +234,11 @@ function renderList(reports) {
 var photoQueue = [];
 var activeLoads = 0;
 var MAX_CONCURRENT_LOADS = 2;
+var MAX_PHOTO_RETRIES = 2;
 var photoCache = {};
 
 function queuePhotoLoad(photoId, container) {
-  photoQueue.push({ photoId: photoId, container: container });
+  photoQueue.push({ photoId: photoId, container: container, attempt: 0 });
   processPhotoQueue();
 }
 
@@ -238,7 +246,7 @@ function processPhotoQueue() {
   while (activeLoads < MAX_CONCURRENT_LOADS && photoQueue.length > 0) {
     var item = photoQueue.shift();
     activeLoads++;
-    fetchPhoto(item.photoId, item.container, 0);
+    fetchPhoto(item.photoId, item.container, item.attempt);
   }
 }
 
@@ -250,6 +258,16 @@ function fetchPhoto(photoId, container, attempt) {
     return;
   }
 
+  function retryOrFail() {
+    if (attempt < MAX_PHOTO_RETRIES) {
+      // numaram incercarea, ca bucla sa se opreasca dupa MAX_PHOTO_RETRIES
+      photoQueue.push({ photoId: photoId, container: container, attempt: attempt + 1 });
+    } else {
+      appendPhotoError(container);
+    }
+    processPhotoQueue();
+  }
+
   fetch(backendUrl + "?photo_id=" + encodeURIComponent(photoId))
     .then(function (resp) { return resp.json(); })
     .then(function (res) {
@@ -257,21 +275,14 @@ function fetchPhoto(photoId, container, attempt) {
       if (res && res.dataUrl) {
         photoCache[photoId] = res.dataUrl;
         appendPhotoImg(res.dataUrl, container);
-      } else if (attempt < 2) {
-        photoQueue.push({ photoId: photoId, container: container });
+        processPhotoQueue();
       } else {
-        appendPhotoError(container);
+        retryOrFail();
       }
-      processPhotoQueue();
     })
     .catch(function () {
       activeLoads--;
-      if (attempt < 2) {
-        photoQueue.push({ photoId: photoId, container: container });
-      } else {
-        appendPhotoError(container);
-      }
-      processPhotoQueue();
+      retryOrFail();
     });
 }
 
